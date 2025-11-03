@@ -1,0 +1,675 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>otaku</title>
+<style>
+  html,body{
+    height:100%; margin:0; overflow:hidden; background:#e9ecef;
+    font-family:system-ui,-apple-system,Segoe UI,Roboto,"Noto Sans KR",sans-serif;
+  }
+
+  /* 뒤로가기 버튼 */
+  .back-wrap{position:fixed;left:12px;top:12px;z-index:9999}
+  .back-btn{
+    appearance:none;border:0;outline:0;cursor:pointer;
+    display:inline-flex;align-items:center;gap:8px;
+    padding:10px 14px 10px 12px;border-radius:999px;
+    background:linear-gradient(180deg,#ffffffcc,#edf1f6cc);
+    box-shadow:0 2px 6px rgba(0,0,0,.12), inset 0 -1px 0 rgba(0,0,0,.06), inset 0 1px 0 rgba(255,255,255,.9);
+    font-weight:700;color:#2b3137;font-size:13px;backdrop-filter:saturate(110%) blur(4px);
+  }
+  .back-btn:active{transform:translateY(1px)}
+  .back-ico{
+    width:22px;height:22px;border-radius:50%;display:grid;place-items:center;
+    background:#2b3137;color:#fff;font-size:14px;line-height:1;
+    box-shadow:0 1px 0 rgba(0,0,0,.2), inset 0 -1px 0 rgba(255,255,255,.15);
+  }
+
+  /* === D-pad (왼쪽 아래) === */
+  .dpad{
+    position:fixed; left:12px; bottom:12px; z-index:9999;
+    display:grid; grid-template-columns:48px 48px 48px; grid-template-rows:48px 48px 48px; gap:6px;
+    user-select:none; -webkit-user-select:none; touch-action:manipulation;
+  }
+  .dpad__btn{
+    appearance:none; border:0; outline:0; cursor:pointer;
+    display:grid; place-items:center; font-weight:800; font-size:16px; line-height:1;
+    color:#2b3137; background:linear-gradient(180deg,#ffffffcc,#edf1f6cc);
+    box-shadow:0 2px 6px rgba(0,0,0,.12), inset 0 -1px 0 rgba(0,0,0,.06), inset 0 1px 0 rgba(255,255,255,.9);
+    border-radius:12px; backdrop-filter:saturate(110%) blur(4px);
+  }
+  .dpad__btn:active{ transform:translateY(1px) }
+  .dpad__spacer{ visibility:hidden }
+</style>
+</head>
+<body>
+<!-- 3D -->
+<canvas id="c"></canvas>
+
+<!-- 뒤로가기 버튼 -->
+<div class="back-wrap">
+  <button class="back-btn" id="backBtn" type="button" aria-label="뒤로가기">
+    <span class="back-ico">←</span>
+    뒤로가기
+  </button>
+</div>
+
+<!-- 방향키 D-pad -->
+<div class="dpad" aria-label="방향키">
+  <span class="dpad__spacer"></span>
+  <button id="btnUp" class="dpad__btn" type="button" aria-label="위로">▲</button>
+  <span class="dpad__spacer"></span>
+
+  <button id="btnLeft" class="dpad__btn" type="button" aria-label="왼쪽으로">◀</button>
+  <span class="dpad__spacer"></span>
+  <button id="btnRight" class="dpad__btn" type="button" aria-label="오른쪽으로">▶</button>
+
+  <span class="dpad__spacer"></span>
+  <button id="btnDown" class="dpad__btn" type="button" aria-label="아래로">▼</button>
+  <span class="dpad__spacer"></span>
+</div>
+
+<!-- THREE.js -->
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+<script>
+(function(){
+  /* ===========================
+      ✅ 스마트 뒤로가기 로직
+     =========================== */
+  function smartBack() {
+    if (history.length > 1) { history.back(); return; }
+    if (document.referrer) { try { location.href = document.referrer; return; } catch(e){} }
+    if (window.opener && !window.opener.closed) { try { window.close(); return; } catch(e){} }
+    try { window.open('', '_self'); window.close(); return; } catch(e){}
+    alert('돌아갈 페이지가 없어요 : )');
+  }
+  const backBtn = document.getElementById('backBtn');
+  backBtn.addEventListener('click', smartBack);
+  window.addEventListener('keydown', (e) => {
+    const isMac = navigator.platform.toUpperCase().includes('MAC');
+    if ((!isMac && e.altKey && e.key === 'ArrowLeft') || (isMac && e.metaKey && e.key === '[')) {
+      e.preventDefault(); smartBack();
+    }
+  });
+
+  /* ===========================
+      ✅ THREE.js 코드
+     =========================== */
+
+  // 이미지 URL
+  const SILH_URL_INPUT = "https://imgur.com/KmLvpji";
+  const FACE_URL_INPUT  = "https://imgur.com/VLa4qtf";
+  function toDirectImgur(url){
+    try{
+      const u=new URL(url);
+      if(u.hostname==="i.imgur.com") return url;
+      const id=u.pathname.replace(/\//g,'');
+      return `https://i.imgur.com/${id}.png`;
+    }catch{ return url; }
+  }
+  const SILH_URL = toDirectImgur(SILH_URL_INPUT);
+  const FACE_URL = toDirectImgur(FACE_URL_INPUT);
+
+  // 기본 세팅
+  const canvas = document.getElementById('c');
+  const renderer = new THREE.WebGLRenderer({canvas, antialias:true});
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setSize(innerWidth, innerHeight);
+  renderer.shadowMap.enabled = true;
+  renderer.outputEncoding = THREE.sRGBEncoding;
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color('#d9dde3');
+
+  const camera = new THREE.PerspectiveCamera(45, innerWidth/innerHeight, 0.1, 200);
+  camera.position.set(9,10,16);
+
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.target.set(0, 3.0, 0);
+
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x667788, .95));
+  scene.add(new THREE.AmbientLight(0xffffff, .35));
+  const dir  = new THREE.DirectionalLight(0xffffff, 1.2);
+  dir.position.set(8,12,6); dir.castShadow=true; dir.shadow.mapSize.set(1024,1024); scene.add(dir);
+
+  /* ========== Grate ========== */
+  const GRATE_CONF = { w:26, h:20, bar:.5, gap:2.6, th:0.7 };
+  function makeTwoSidedGrate({w,h,bar,gap,th}){
+    const g = new THREE.Group();
+    const mat = new THREE.MeshStandardMaterial({color:'#9aa3ad', metalness:.45, roughness:.5, side:THREE.DoubleSide});
+    const y = th/2;
+    const frameT = new THREE.Mesh(new THREE.BoxGeometry(w, th, bar*2), mat); frameT.position.set(0,y, h/2+bar); g.add(frameT);
+    const frameB = new THREE.Mesh(new THREE.BoxGeometry(w, th, bar*2), mat); frameB.position.set(0,y,-h/2-bar); g.add(frameB);
+    const frameL = new THREE.Mesh(new THREE.BoxGeometry(bar*2, th, h), mat); frameL.position.set(-w/2-bar,y,0); g.add(frameL);
+    const frameR = new THREE.Mesh(new THREE.BoxGeometry(bar*2, th, h), mat); frameR.position.set( w/2+bar,y,0); g.add(frameR);
+    for(let x=-w/2; x<=w/2; x+=gap){
+      const m = new THREE.Mesh(new THREE.BoxGeometry(bar, th, h), mat);
+      m.position.set(x, y, 0); m.castShadow=m.receiveShadow=true; g.add(m);
+    }
+    for(let z=-h/2; z<=h/2; z+=gap){
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, th, bar), mat);
+      m.position.set(0, y, z); m.castShadow=m.receiveShadow=true; g.add(m);
+    }
+    g.rotation.x = -Math.PI/2;
+    return g;
+  }
+  scene.add(makeTwoSidedGrate(GRATE_CONF));
+
+  // ───────── 이미지 로드
+  function loadImage(url){ return new Promise((resolve,reject)=>{
+    const img=new Image();
+    img.crossOrigin="anonymous";
+    img.onload=()=>resolve(img);
+    img.onerror=()=>reject(new Error("image load failed"));
+    img.src=url+`?t=${Date.now()}`;
+  });}
+
+  // ───────── Otsu 임계값
+  function otsuThreshold(gray, weights){
+    const total = gray.length? gray.length : weights.reduce((a,b)=>a+b,0);
+    let sum=0;
+    for(let i=0;i<256;i++) sum += i*(weights?weights[i]:0);
+    let sumB=0, wB=0, wF=0, varMax=0, t=127;
+    for(let i=0;i<256;i++){
+      wB += (weights?weights[i]:0);
+      if(wB===0) continue;
+      wF = total - wB;
+      if(wF===0) break;
+      sumB += i*(weights?weights[i]:0);
+      const mB = sumB / wB;
+      const mF = (sum - sumB) / wF;
+      const between = wB * wF * (mB - mF) * (mB - mF);
+      if(between > varMax){ varMax=between; t=i; }
+    }
+    return t;
+  }
+
+  // ───────── 마스크 생성
+  function imageToMask(img, maxSize=512){
+    const scale = Math.min(1, maxSize/Math.max(img.width, img.height));
+    const W = Math.max(8, Math.round(img.width*scale));
+    const H = Math.max(8, Math.round(img.height*scale));
+    const cvs=document.createElement('canvas'); cvs.width=W; cvs.height=H;
+    const ctx=cvs.getContext('2d');
+    ctx.drawImage(img, 0,0, W,H);
+    const {data}=ctx.getImageData(0,0,W,H);
+
+    function cornerAvg(){
+      const pts=[[1,1],[W-2,1],[1,H-2],[W-2,H-2]];
+      let s=0,c=0;
+      for(const [x,y] of pts){
+        const i=(y*W+x)*4; const r=data[i],g=data[i+1],b=data[i+2];
+        s += (r+g+b)/3; c++;
+      }
+      return s/c;
+    }
+    const bgBright = cornerAvg();
+
+    const hist=new Uint32Array(256);
+    const grayArr=new Uint8Array(W*H);
+    let opaqueCount=0;
+    for(let y=0;y<H;y++){
+      for(let x=0;x<W;x++){
+        const i=(y*W+x)*4;
+        const r=data[i], g=data[i+1], b=data[i+2], a=data[i+3];
+        const lum = Math.round(0.2126*r + 0.7152*g + 0.0722*b);
+        grayArr[y*W+x]=lum;
+        hist[lum]++;
+        if(a>12) opaqueCount++;
+      }
+    }
+
+    const useAlpha = (opaqueCount > W*H*0.15);
+    const thr = otsuThreshold(grayArr, hist);
+    const fgIfLum = (bgBright>200) ? (L=>L<thr) : (L=>L>thr);
+
+    let mask=new Uint8Array(W*H);
+    for(let y=0;y<H;y++){
+      for(let x=0;x<W;x++){
+        const i=(y*W+x)*4;
+        const a=data[i+3];
+        const lum=grayArr[y*W+x];
+        const fg = useAlpha ? (a>20) : fgIfLum(lum);
+        mask[y*W+x] = fg ? 1 : 0;
+      }
+    }
+
+    mask = dilate(mask,W,H);
+    mask = erode(mask,W,H);
+    mask = largestComponent(mask,W,H);
+
+    let minx=W, miny=H, maxx=-1, maxy=-1, count=0;
+    for(let y=0;y<H;y++){
+      for(let x=0;x<W;x++){
+        if(mask[y*W+x]){
+          if(x<minx)minx=x; if(x>maxx)maxx=x;
+          if(y<miny)miny=y; if(y>maxy)maxy=y;
+          count++;
+        }
+      }
+    }
+    const bounds = (count>0) ? {minx,miny,maxx,maxy} : null;
+    return {W,H,mask,bounds,scale,origW:img.width,origH:img.height};
+  }
+  function dilate(mask,W,H){
+    const out=new Uint8Array(W*H);
+    for(let y=0;y<H;y++){
+      for(let x=0;x<W;x++){
+        let v=0;
+        for(let dy=-1;dy<=1;dy++){
+          for(let dx=-1;dx<=1;dx++){
+            const nx=x+dx, ny=y+dy;
+            if(nx>=0&&ny>=0&&nx<W&&ny<H){ v = v || mask[ny*W+nx]; }
+          }
+        }
+        out[y*W+x]=v?1:0;
+      }
+    }
+    return out;
+  }
+  function erode(mask,W,H){
+    const out=new Uint8Array(W*H);
+    for(let y=0;y<H;y++){
+      for(let x=0;x<W;x++){
+        let v=1;
+        for(let dy=-1;dy<=1;dy++){
+          for(let dx=-1;dx<=1;dx++){
+            const nx=x+dx, ny=y+dy;
+            if(nx>=0&&ny>=0&&nx<W&&ny<H){ v = v && mask[ny*W+nx]; }
+          }
+        }
+        out[y*W+x]=v?1:0;
+      }
+    }
+    return out;
+  }
+  function largestComponent(mask,W,H){
+    const vis=new Uint8Array(W*H);
+    let bestArea=0, best=null;
+    const qx=new Int32Array(W*H), qy=new Int32Array(W*H);
+    for(let y=0;y<H;y++){
+      for(let x=0;x<W;x++){
+        const idx=y*W+x;
+        if(mask[idx] && !vis[idx]){
+          let head=0, tail=0;
+          qx[tail]=x; qy[tail]=y; tail++;
+          vis[idx]=1;
+          let area=0, minx=x, miny=y, maxx=x, maxy=y;
+          while(head<tail){
+            const cx=qx[head], cy=qy[head]; head++; area++;
+            if(cx<minx)minx=cx; if(cx>maxx)maxx=cx;
+            if(cy<miny)miny=cy; if(cy>maxy)maxy=cy;
+            const nbs=[[1,0],[-1,0],[0,1],[0,-1]];
+            for(const [dx,dy] of nbs){
+              const nx=cx+dx, ny=cy+dy;
+              if(nx>=0&&ny>=0&&nx<W&&ny<H){
+                const nidx=ny*W+nx;
+                if(mask[nidx] && !vis[nidx]){
+                  vis[nidx]=1; qx[tail]=nx; qy[tail]=ny; tail++;
+                }
+              }
+            }
+          }
+          if(area>bestArea){ bestArea=area; best={minx,miny,maxx,maxy}; }
+        }
+      }
+    }
+    if(!best) return new Uint8Array(W*H);
+    const out=new Uint8Array(W*H);
+    const [bx0,by0,bx1,by1]=[best.minx,best.miny,best.maxx,best.maxy];
+    for(let y=by0;y<=by1;y++){
+      for(let x=bx0;x<=bx1;x++){
+        const idx=y*W+x;
+        out[idx]=mask[idx];
+      }
+    }
+    return out;
+  }
+
+  // ───────── 컨투어 추적 + 단순화
+  function traceContour(mask,W,H){
+    function isEdge(x,y){
+      if(!mask[y*W+x]) return false;
+      const nbs=[[1,0],[-1,0],[0,1],[0,-1]];
+      for(const [dx,dy] of nbs){
+        const nx=x+dx, ny=y+dy;
+        if(nx<0||ny<0||nx>=W||ny>=H) return true;
+        if(!mask[ny*W+nx]) return true;
+      }
+      return false;
+    }
+    let sx=-1, sy=-1;
+    outer: for(let y=0;y<H;y++){ for(let x=0;x<W;x++){ if(isEdge(x,y)){ sx=x; sy=y; break outer; } } }
+    if(sx<0) return [];
+
+    const dirs=[[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1],[0,-1],[1,-1]];
+    let cx=sx, cy=sy, pd=0;
+    const poly=[[cx,cy]];
+    let guard= W*H*10;
+    do{
+      let nd=-1, found=false;
+      for(let k=0;k<8;k++){
+        const d=(pd+7+k)%8;
+        const [dx,dy]=dirs[d];
+        const nx=cx+dx, ny=cy+dy;
+        if(nx>=0&&ny>=0&&nx<W&&ny<H && mask[ny*W+nx]){
+          nd=d; found=true; break;
+        }
+      }
+      if(!found) break;
+      cx += dirs[nd][0];
+      cy += dirs[nd][1];
+      poly.push([cx,cy]);
+      pd = nd;
+      if(--guard<=0) break;
+    }while(!(cx===sx && cy===sy));
+
+    function simplify(points, eps=0.8){
+      if(points.length<3) return points;
+      const kept = new Uint8Array(points.length);
+      kept[0]=1; kept[points.length-1]=1;
+      const stack=[[0,points.length-1]];
+      function distPointSeg(p,a,b){
+        const x=p[0], y=p[1], x1=a[0], y1=a[1], x2=b[0], y2=b[1];
+        const A=x-x1, B=y-y1, C=x2-x1, D=y2-y1;
+        const dot=A*C+B*D, len=C*C+D*D;
+        let t = len? dot/len : 0; t=Math.max(0,Math.min(1,t));
+        const px=x1+t*C, py=y1+t*D;
+        const dx=x-px, dy=y-py;
+        return Math.hypot(dx,dy);
+      }
+      while(stack.length){
+        const [i,j]=stack.pop();
+        let maxd=0, idx=-1;
+        for(let k=i+1;k<j;k++){
+          const d=distPointSeg(points[k], points[i], points[j]);
+          if(d>maxd){ maxd=d; idx=k; }
+        }
+        if(maxd>eps){
+          kept[idx]=1;
+          stack.push([i,idx],[idx,j]);
+        }
+      }
+      const out=[];
+      for(let i=0;i<points.length;i++) if(kept[i]) out.push(points[i]);
+      return out;
+    }
+    return simplify(poly, 0.8);
+  }
+
+  // ───────── UV 유틸
+  function assignPlanarUVs(geom, minX, minY, widthW, heightW){
+    geom.computeBoundingBox();
+    const pos = geom.attributes.position;
+    const uv  = new THREE.BufferAttribute(new Float32Array((pos.count)*2), 2);
+    for(let i=0;i<pos.count;i++){
+      const x=pos.getX(i), y=pos.getY(i);
+      const u=(x - minX)/widthW;
+      const v=1.0 - (y - minY)/heightW;
+      uv.setXY(i, u, v);
+    }
+    geom.setAttribute('uv', uv);
+  }
+
+  // ───────── 실루엣 압출 + 앞/뒤 텍스처
+  function makeTexturedSolidFromOutline(outline, bounds, faceImg, options={}){
+    const TH = options.thickness ?? 0.22;
+    const targetHeight = 3.2;
+
+    const outMinX = bounds.minx, outMaxX = bounds.maxx;
+    const outMinY = bounds.miny, outMaxY = bounds.maxy;
+    const outW = outMaxX - outMinX + 1;
+    const outH = outMaxY - outMinY + 1;
+    const scale = targetHeight / outH;
+
+    const shape = new THREE.Shape();
+    for(let i=0;i<outline.length;i++){
+      const [px,py] = outline[i];
+      const x = (px - outMinX) * scale - (outW*scale)/2;
+      const y = (py - outMinY) * scale - (outH*scale)/2;
+      if(i===0) shape.moveTo(x,y); else shape.lineTo(x,y);
+    }
+    shape.closePath();
+
+    const wallsGeom = new THREE.ExtrudeGeometry(shape, { depth: TH, bevelEnabled: false });
+    const wallsMat  = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7, metalness: 0.05 });
+    const wallsMesh = new THREE.Mesh(wallsGeom, wallsMat);
+    wallsMesh.castShadow = wallsMesh.receiveShadow = true;
+
+    const minX = -(outW*scale)/2, minY = -(outH*scale)/2;
+    const maxX =  (outW*scale)/2, maxY =  (outH*scale)/2;
+    const widthW = maxX - minX,   heightW = maxY - minY;
+
+    const faceTex = new THREE.Texture(faceImg);
+    faceTex.needsUpdate = true;
+    faceTex.encoding    = THREE.sRGBEncoding;
+    faceTex.anisotropy  = renderer.capabilities.getMaxAnisotropy?.()||8;
+
+    const faceMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff, roughness: 0.7, metalness: 0.05,
+      map: faceTex, side: THREE.FrontSide
+    });
+
+    const planeGeom = new THREE.ShapeGeometry(shape);
+    assignPlanarUVs(planeGeom, minX, minY, widthW, heightW);
+
+    const front = new THREE.Mesh(planeGeom, faceMat);
+    const back  = new THREE.Mesh(planeGeom.clone(), faceMat.clone());
+
+    const EPS = 0.0008; // z-fighting 방지
+    front.position.z = +TH/2 + EPS;
+    back.position.z  = -TH/2 - EPS;
+    back.rotateY(Math.PI); // 뒤집어서 정방향 텍스처
+
+    const grp = new THREE.Group();
+    grp.add(wallsMesh, front, back);
+    return grp;
+  }
+
+  // ───────── 볼체인
+  function makeBallChain(points,radius=0.06){
+    const grp=new THREE.Group();
+    const mat=new THREE.MeshStandardMaterial({color:'#444',metalness:.85,roughness:.25});
+    for(const p of points){
+      const s=new THREE.Mesh(new THREE.SphereGeometry(radius,12,12),mat);
+      s.position.copy(p); s.castShadow=true; grp.add(s);
+    }
+    return grp;
+  }
+
+  // ───────── Rig & Key
+  const rig=new THREE.Group(); scene.add(rig);
+  rig.position.set(0, 3.6, 0);
+
+  function makeKey(){
+    const g=new THREE.Group();
+    const headW=2.8, headH=1.9, thickness=0.36;
+    const holeY=-0.60, holeRX=0.85, holeRY=0.28;
+    const plate=new THREE.Shape();
+    plate.moveTo(-headW/2,-headH/2); plate.lineTo(headW/2,-headH/2); plate.lineTo(headW/2,headH/2);
+    plate.lineTo(-headW/2,headH/2); plate.closePath();
+    const hole=new THREE.Path(); hole.absellipse(0,holeY,holeRX,holeRY,0,Math.PI*2,false); plate.holes.push(hole);
+    const headGeom=new THREE.ExtrudeGeometry(plate,{depth:thickness,bevelEnabled:false}); headGeom.translate(0,0,-thickness/2);
+    const head=new THREE.Mesh(headGeom,new THREE.MeshStandardMaterial({color:'#151515',roughness:.82})); head.castShadow=head.receiveShadow=true; g.add(head);
+    const shaft=new THREE.Mesh(new THREE.BoxGeometry(.5,3.8,.22), new THREE.MeshStandardMaterial({color:'#b0b0b0',metalness:.8,roughness:.3}));
+    shaft.position.y=1.95; shaft.castShadow=shaft.receiveShadow=true; g.add(shaft);
+    return {group:g};
+  }
+  const {group:key}=makeKey();
+  rig.add(key);
+
+  // ───────── 행거(‘한 덩어리’ 실루엣)
+  let hangers=[];
+  function shuffledLinkCounts(){ const base=[16,20,24,28,32]; return base.sort(()=>Math.random()-0.5); }
+
+  async function buildFromImages(silhImg, faceImg){
+    const {W,H,mask,bounds}=imageToMask(silhImg, 600);
+    if(!bounds){ return buildFallbackBlocks(); }
+    const outline = traceContour(mask,W,H);
+    if(outline.length<8){ return buildFallbackBlocks(); }
+
+    // 초기화
+    hangers.forEach(h=>key.remove(h.hanger)); hangers=[];
+    const LINK_COUNTS=shuffledLinkCounts();
+    for(let i=0;i<5;i++){
+      const hanger=new THREE.Group();
+      hanger.position.set((i-2)*0.6,-0.35,0);
+      const links=LINK_COUNTS[i], gap=0.2;
+      const segPts=[]; for(let k=0;k<links;k++) segPts.push(new THREE.Vector3(0,-0.12-k*gap,0));
+      const chain=makeBallChain(segPts,0.055); hanger.add(chain);
+
+      const solidGroup = makeTexturedSolidFromOutline(outline, bounds, faceImg, {thickness:0.22});
+      const s=1.0 + Math.random()*0.12; solidGroup.scale.set(s,s,s);
+
+      // 실루엣만 X축 180도
+      solidGroup.rotation.x = Math.PI;
+
+      solidGroup.position.set(0, -0.12 - links*gap - 1.45, 0);
+      solidGroup.rotation.y = Math.random()*Math.PI*2;
+      hanger.add(solidGroup);
+
+      key.add(hanger); hangers.push({hanger,chain,solid:solidGroup});
+    }
+  }
+
+  function buildFallbackBlocks(){
+    hangers.forEach(h=>key.remove(h.hanger)); hangers=[];
+    const LINK_COUNTS=shuffledLinkCounts();
+    for(let i=0;i<5;i++){
+      const hanger=new THREE.Group();
+      hanger.position.set((i-2)*0.6,-0.35,0);
+      const links=LINK_COUNTS[i], gap=0.2;
+      const segPts=[]; for(let k=0;k<links;k++)segPts.push(new THREE.Vector3(0,-0.12-k*gap,0));
+      const chain=makeBallChain(segPts,0.055); hanger.add(chain);
+      const block=new THREE.Mesh(new THREE.BoxGeometry(1.2,1.8,0.22), new THREE.MeshStandardMaterial({color:0xcccccc,roughness:.7}));
+      block.position.set(0, -0.12 - links*gap - 1.4, 0);
+      hanger.add(block);
+      key.add(hanger); hangers.push({hanger,chain,block});
+    }
+  }
+
+  // ───────── 앞(카메라 방향) 차단/클램프
+  const {h:GH, bar:BAR}=GRATE_CONF;
+  const BACK_EDGE=GH/2+BAR, Z_BLOCK=0.0, EPS_CLAMP=0.001;
+  const clampZ=z=>Math.min(Math.max(z, Z_BLOCK+EPS_CLAMP), BACK_EDGE);
+
+  const raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2();
+  let dragging=false,startY=0,baseZ=0;
+  function hitKey(e){
+    const r=renderer.domElement.getBoundingClientRect();
+    pointer.x=((e.clientX-r.left)/r.width)*2-1;
+    pointer.y=-((e.clientY-r.top)/r.height)*2+1;
+    raycaster.setFromCamera(pointer,camera);
+    return raycaster.intersectObjects([key],true).length>0;
+  }
+  renderer.domElement.addEventListener('mousedown',e=>{
+    if(hitKey(e)){dragging=true;controls.enabled=false;startY=e.clientY;baseZ=rig.position.z;}
+  });
+  addEventListener('mousemove',e=>{
+    if(!dragging)return;
+    const dy=e.clientY-startY;
+    const scale=0.012*(camera.position.distanceTo(rig.position)/10);
+    const nextZ=clampZ(baseZ+dy*scale);
+    const vz=nextZ-rig.position.z;
+    rig.position.z=nextZ;
+    key.rotation.x=Math.max(-0.35,Math.min(0.35,vz*0.2));
+    controls.target.z=rig.position.z;
+  });
+  addEventListener('mouseup',()=>{dragging=false;controls.enabled=true;});
+
+  addEventListener('keydown',e=>{
+    if(e.key==='ArrowUp'){rig.position.z=clampZ(rig.position.z-0.25);}
+    if(e.key==='ArrowDown'){rig.position.z=clampZ(rig.position.z+0.25);}
+    // 좌우 키로 X 이동도 지원
+    if(e.key==='ArrowLeft'){ rig.position.x = clampX(rig.position.x - 0.12); }
+    if(e.key==='ArrowRight'){ rig.position.x = clampX(rig.position.x + 0.12); }
+    if(e.key==='r'||e.key==='R'){
+      Promise.all([loadImage(SILH_URL), loadImage(FACE_URL)])
+        .then(([si,fi]) => buildFromImages(si, fi))
+        .catch(()=>{});
+    }
+    controls.target.set(rig.position.x, controls.target.y, rig.position.z);
+  });
+
+  // ───────── 시작
+  Promise.all([loadImage(SILH_URL), loadImage(FACE_URL)]).then(([silhImg, faceImg])=>{
+    buildFromImages(silhImg, faceImg);
+    animate();
+  }).catch(err=>{
+    console.warn(err);
+    buildFallbackBlocks(); animate();
+  });
+
+  // ───────── 루프
+  const clock=new THREE.Clock();
+  function animate(){
+    const t=clock.getElapsedTime();
+    hangers.forEach(({chain},idx)=>{
+      chain.children.forEach((b,i)=>{
+        b.position.x=Math.sin(t*2+i*.35+idx)*0.02;
+        b.position.z=Math.cos(t*1.6+i*.28+idx)*0.02;
+      });
+    });
+    controls.update();
+    renderer.render(scene,camera);
+    requestAnimationFrame(animate);
+  }
+
+  addEventListener('resize',()=>{
+    renderer.setSize(innerWidth, innerHeight);
+    camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix();
+  });
+
+  /* ===========================
+      ✅ D-pad 제어
+     =========================== */
+  // 좌우 이동 제한 (필요 시 조정)
+  const X_MIN = -1.4, X_MAX = 1.4;
+  const clampX = (x) => Math.min(Math.max(x, X_MIN), X_MAX);
+
+  function nudge(dx, dz){
+    rig.position.x = clampX(rig.position.x + dx);
+    rig.position.z = clampZ(rig.position.z + dz);
+    controls.target.set(rig.position.x, controls.target.y, rig.position.z);
+  }
+
+  const btnUp    = document.getElementById('btnUp');
+  const btnDown  = document.getElementById('btnDown');
+  const btnLeft  = document.getElementById('btnLeft');
+  const btnRight = document.getElementById('btnRight');
+
+  const STEP_X = 0.06;   // 좌우
+  const STEP_Z = 0.10;   // 앞뒤
+
+  function pressHold(btn, fn){
+    let timer = null;
+    const start = (e) => {
+      e.preventDefault();
+      fn(); // 즉시 1회
+      if (timer) clearInterval(timer);
+      timer = setInterval(fn, 16); // 연속 이동
+    };
+    const stop = () => { if (timer) { clearInterval(timer); timer = null; } };
+
+    btn.addEventListener('mousedown', start);
+    btn.addEventListener('touchstart', start, {passive:false});
+    ['mouseup','mouseleave','touchend','touchcancel'].forEach(evt=>{
+      btn.addEventListener(evt, stop);
+    });
+    btn.addEventListener('click', (e)=>{ e.preventDefault(); fn(); });
+  }
+
+  pressHold(btnUp,    ()=> nudge( 0, -STEP_Z));
+  pressHold(btnDown,  ()=> nudge( 0,  STEP_Z));
+  pressHold(btnLeft,  ()=> nudge(-STEP_X, 0));
+  pressHold(btnRight, ()=> nudge( STEP_X, 0));
+
+})();
+</script>
+</body>
+</html>
